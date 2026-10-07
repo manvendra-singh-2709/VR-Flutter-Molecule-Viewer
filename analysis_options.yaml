@@ -1,0 +1,26 @@
+include: package:flutter_lints/flutter.yaml
+formatter: 
+  page_width: 110
+
+analyzer:
+  # Never let a type silently become `dynamic`.
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
+
+linter:
+  rules:
+    # Every variable, parameter and closure gets an explicit static type.
+    always_specify_types: true
+    always_declare_return_types: true
+    type_annotate_public_apis: true
+    prefer_typing_uninitialized_variables: true

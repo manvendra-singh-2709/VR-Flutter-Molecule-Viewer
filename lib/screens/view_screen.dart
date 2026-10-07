@@ -1,0 +1,624 @@
+import 'package:camera/camera.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_scene/scene.dart' show Scene, SceneView;
+
+import '../api.dart';
+import '../camera/background_camera.dart';
+import '../scene/orbit_input.dart';
+import '../scene/structure_scene.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+import '../models/atom.dart';
+import '../models/structure.dart';
+import 'browse_screen.dart' show ViewScreenArguments;
+
+/// State of the viewer's camera background (view.js "Camera" toggle).
+enum _CameraBackgroundState { off, starting, on }
+
+// view.css palette.
+const Color _viewerPanelColor = Color(0xFF0F152B);
+const Color _viewerPanelHoverColor = Color(0xFF131B2D);
+
+/// view.html — the 3D structure viewer.
+class ViewScreen extends StatefulWidget {
+  const ViewScreen({super.key, required this.arguments});
+
+  final ViewScreenArguments arguments;
+
+  @override
+  State<ViewScreen> createState() => _ViewScreenState();
+}
+
+class _ViewScreenState extends State<ViewScreen> {
+  StructureScene? _structureScene;
+  Structure? _structure;
+  String _headerTitle = 'Structure Viewer';
+  String _headerSubtitle = 'Loading structure...';
+  String _viewerStatus = 'Loading structure...';
+
+  /// `#viewerLoading` text; null once the structure is shown.
+  String? _loadingMessage = 'Loading structure...';
+  String _cameraDebugMessage = 'Camera OFF';
+  PickResult? _selection;
+  Offset? _tooltipPosition;
+  _CameraBackgroundState _cameraState = _CameraBackgroundState.off;
+  CameraController? _cameraController;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStructure();
+  }
+
+  @override
+  void dispose() {
+    _cameraController?.dispose();
+    super.dispose();
+  }
+
+  /// Shows the live camera (Quest 3 passthrough) behind the molecule, or
+  /// returns to the dark background.
+  Future<void> _toggleCameraBackground() async {
+    switch (_cameraState) {
+      case _CameraBackgroundState.starting:
+        return;
+      case _CameraBackgroundState.on:
+        final CameraController? runningCamera = _cameraController;
+        setState(() {
+          _cameraController = null;
+          _cameraState = _CameraBackgroundState.off;
+          _cameraDebugMessage = 'Camera OFF';
+        });
+        await runningCamera?.dispose();
+      case _CameraBackgroundState.off:
+        setState(() {
+          _cameraState = _CameraBackgroundState.starting;
+          _cameraDebugMessage = 'Requesting camera permission...';
+        });
+        try {
+          final CameraController openedCamera = await BackgroundCamera.open();
+          if (!mounted) {
+            await openedCamera.dispose();
+            return;
+          }
+          setState(() {
+            _cameraController = openedCamera;
+            _cameraState = _CameraBackgroundState.on;
+            _cameraDebugMessage = 'Camera ON';
+          });
+        } on CameraException catch (cameraError) {
+          _showCameraError(cameraError.description ?? cameraError.code);
+        } catch (error) {
+          _showCameraError('$error');
+        }
+    }
+  }
+
+  void _showCameraError(String reason) {
+    if (!mounted) return;
+    setState(() {
+      _cameraState = _CameraBackgroundState.off;
+      _cameraDebugMessage = 'Camera ERROR: $reason';
+    });
+  }
+
+  /// view.js initialize(): atom visuals first, then the structure from
+  /// either the temporary session structure or `/get_structure`.
+  Future<void> _loadStructure() async {
+    try {
+      await Scene.initializeStaticResources();
+      final Map<String, AtomVisual> atomVisuals = await Api.atomVisuals();
+      final ViewScreenArguments arguments = widget.arguments;
+      final Structure structure;
+      if (arguments.source == 'upload' || arguments.source == 'create') {
+        structure = Session.temporaryStructure ?? (throw ApiException('No temporary structure found'));
+      } else {
+        final String? folderName = arguments.folderName;
+        final String? fileName = arguments.fileName;
+        if (folderName == null || fileName == null) {
+          throw ApiException('Missing folder_name or file_name');
+        }
+        structure = await Api.structure(folderName, fileName);
+      }
+      if (structure.atoms.isEmpty) throw ApiException('No atoms found in structure');
+
+      final StructureScene structureScene = StructureScene()..build(structure, atomVisuals);
+      final String formatLabel = structure.format.isEmpty ? 'ASE' : structure.format;
+      if (!mounted) return;
+      setState(() {
+        _structureScene = structureScene;
+        _structure = structure;
+        _headerTitle = structure.name;
+        _headerSubtitle = '$formatLabel • Structure';
+        _viewerStatus = '${structure.atoms.length} atoms';
+        _loadingMessage = null;
+        _cameraDebugMessage = 'Camera OFF';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingMessage = 'Error: $error';
+        _viewerStatus = 'Failed to load';
+        _cameraDebugMessage = 'Viewer error: $error';
+      });
+    }
+  }
+
+  // view.js picks on every left-button press (including the start of a
+  // rotate drag) and never deselects on empty space.
+  void _handlePointerDown(PointerDownEvent event, Size viewSize) {
+    final StructureScene? structureScene = _structureScene;
+    if (structureScene == null) return;
+    final bool isNonPrimaryMouseButton =
+        event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton;
+    if (isNonPrimaryMouseButton) return;
+    final PickResult? pickResult = structureScene.pick(event.localPosition, viewSize);
+    if (pickResult == null) return;
+    setState(() {
+      _selection = pickResult;
+      _tooltipPosition = event.localPosition;
+    });
+  }
+
+  void _handleHover(PointerHoverEvent event, Size viewSize) {
+    // view.js keeps the tooltip following the pointer for a selected atom.
+    if (_selection is PickedAtom) {
+      setState(() => _tooltipPosition = event.localPosition);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool showsInfoPanel = MediaQuery.sizeOf(context).width > 900;
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.background,
+          gradient: RadialGradient(
+            center: Alignment(0, -0.1),
+            radius: 0.76,
+            colors: <Color>[Color(0x0900F0FF), Color(0x0000F0FF)],
+            stops: <double>[0, 0.5],
+          ),
+        ),
+        child: Column(
+          children: <Widget>[
+            TopChrome(
+              backgroundColor: const Color(0xF2060913),
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: showsInfoPanel ? 240 : null,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: HeaderBackButton(
+                        verticalPadding: 9,
+                        hoverBackgroundColor: _viewerPanelHoverColor,
+                        onTap: () => Navigator.maybePop(context),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: HeaderTitle(
+                      _headerTitle,
+                      _headerSubtitle,
+                      isCentered: true,
+                      titleFontSize: 16,
+                      subtitleSpacing: 3,
+                    ),
+                  ),
+                  if (showsInfoPanel) const SizedBox(width: 240),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(child: _viewerPanel()),
+                    if (showsInfoPanel) ...<Widget>[
+                      const SizedBox(width: 16),
+                      SizedBox(width: 280, child: _infoPanel()),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const Footer(rightText: 'Molecular Viewer', height: 46, horizontalPadding: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _viewerPanel() {
+    return Container(
+      decoration: BoxDecoration(
+        color: _viewerPanelColor,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            height: 58,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: const BoxDecoration(
+              color: Color(0xD90F152B),
+              border: Border(bottom: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('MOLECULAR VIEW', style: outfitText(11, 600, AppColors.text, letterSpacing: 1.5)),
+                    const SizedBox(height: 3),
+                    Text(_viewerStatus, style: geistText(10, AppColors.dimText)),
+                  ],
+                ),
+                const Spacer(),
+                _ToolbarButton(
+                  label: switch (_cameraState) {
+                    _CameraBackgroundState.off => 'Camera',
+                    _CameraBackgroundState.starting => 'Loading...',
+                    _CameraBackgroundState.on => 'Camera On',
+                  },
+                  isActive: _cameraState == _CameraBackgroundState.on,
+                  isEnabled: _cameraState != _CameraBackgroundState.starting,
+                  onTap: _toggleCameraBackground,
+                ),
+                const SizedBox(width: 8),
+                _ToolbarButton(
+                  label: 'Reset View',
+                  onTap: () => setState(() => _structureScene?.resetView()),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _canvas()),
+          Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              children: <Widget>[
+                for (final (String gesture, String action) in const <(String, String)>[
+                  ('DRAG', 'Rotate'),
+                  ('SCROLL', 'Zoom'),
+                  ('RIGHT DRAG', 'Pan'),
+                  ('CLICK', 'Select atom / bond'),
+                ]) ...<Widget>[
+                  Text(gesture, style: geistText(9, AppColors.dimText, letterSpacing: 0.5)),
+                  const SizedBox(width: 5),
+                  Text(action, style: geistText(9, AppColors.mutedText, weight: 500, letterSpacing: 0.5)),
+                  const SizedBox(width: 24),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _canvas() {
+    final StructureScene? structureScene = _structureScene;
+    final String? tooltipText = switch (_selection) {
+      PickedAtom(:final Atom atom) => '${atom.species} ${atom.index}',
+      PickedBond(:final int atom1Index, :final int atom2Index) => 'Bond $atom1Index–$atom2Index',
+      null => null,
+    };
+    final CameraController? cameraController = _cameraController;
+    return Stack(
+      children: <Widget>[
+        // The 3D scene has no sky, so whatever is behind it shows through:
+        // the live camera when it is on, otherwise the dark page colour.
+        Positioned.fill(
+          child: cameraController != null
+              ? _CameraBackground(controller: cameraController)
+              : const ColoredBox(color: AppColors.background),
+        ),
+        if (structureScene != null)
+          Positioned.fill(
+            child: OrbitInput(
+              controller: structureScene.orbit,
+              onPointerDown: _handlePointerDown,
+              onHover: _handleHover,
+              onExit: () => setState(() => _tooltipPosition = null),
+              child: SceneView(structureScene.scene),
+            ),
+          ),
+        Positioned(
+          left: 12,
+          top: 12,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xA6000000),
+              border: Border.all(color: const Color(0x26FFFFFF)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: SelectableText(_cameraDebugMessage, style: monoText(12, Colors.white)),
+          ),
+        ),
+        if (_loadingMessage != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: Text(_loadingMessage!, style: geistText(12, AppColors.mutedText, letterSpacing: 0.4)),
+              ),
+            ),
+          ),
+        if (tooltipText != null && _tooltipPosition != null)
+          Positioned(
+            left: _tooltipPosition!.dx + 12,
+            top: _tooltipPosition!.dy + 12,
+            child: IgnorePointer(child: _tooltip(tooltipText)),
+          ),
+      ],
+    );
+  }
+
+  /// `#atomTooltip`.
+  Widget _tooltip(String text) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 150),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xF007090D),
+        border: Border.all(color: AppColors.accent),
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: <BoxShadow>[BoxShadow(color: AppColors.accent.withValues(alpha: 0.12), blurRadius: 18)],
+      ),
+      child: Text(text, style: geistText(11, AppColors.text)),
+    );
+  }
+
+  Widget _infoPanel() {
+    final Structure? structure = _structure;
+    final String formatLabel = structure == null
+        ? '—'
+        : structure.format.isEmpty
+        ? 'ASE'
+        : structure.format;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _InfoSection(
+            title: 'STRUCTURE',
+            children: <Widget>[
+              _InfoRow(label: 'FILE', value: structure?.name ?? '—'),
+              _InfoRow(label: 'FORMAT', value: formatLabel, isAccent: true),
+              _InfoRow(label: 'ATOMS', value: structure == null ? '—' : '${structure.atoms.length}'),
+              _InfoRow(
+                label: 'BONDS',
+                value: structure == null ? '—' : '${_structureScene!.bondCount}',
+                isLastRow: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _InfoSection(
+            title: 'SELECTION',
+            children: <Widget>[
+              CustomPaint(
+                painter: const DashedBorderPainter(borderColor: AppColors.border, cornerRadius: 8),
+                child: Padding(padding: const EdgeInsets.all(14), child: _selectionDescription()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const _InfoSection(
+            title: 'CONTROLS',
+            children: <Widget>[
+              _ControlDescription(input: 'Left mouse', action: 'Rotate'),
+              _ControlDescription(input: 'Scroll', action: 'Zoom'),
+              _ControlDescription(input: 'Right mouse', action: 'Pan'),
+              _ControlDescription(input: 'Atom click', action: 'Inspect atom'),
+              _ControlDescription(input: 'Bond click', action: 'Inspect bond'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// `#selectionInfo` content written by view.js.
+  Widget _selectionDescription() {
+    final TextStyle headingStyle = geistText(11, AppColors.dimText, weight: 700);
+    final TextStyle bodyStyle = geistText(11, AppColors.dimText, height: 1.25);
+    return switch (_selection) {
+      PickedAtom(:final Atom atom) => Text.rich(
+        TextSpan(
+          children: <InlineSpan>[
+            TextSpan(text: 'Atom ${atom.index}', style: headingStyle),
+            TextSpan(
+              text:
+                  '\nElement: ${atom.species}'
+                  '\nX: ${atom.x.toStringAsFixed(4)}'
+                  '\nY: ${atom.y.toStringAsFixed(4)}'
+                  '\nZ: ${atom.z.toStringAsFixed(4)}',
+            ),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        style: bodyStyle,
+      ),
+      PickedBond(:final int atom1Index, :final int atom2Index) => Text.rich(
+        TextSpan(
+          children: <InlineSpan>[
+            TextSpan(text: 'Bond', style: headingStyle),
+            TextSpan(text: '\nAtom $atom1Index ↔ Atom $atom2Index'),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        style: bodyStyle,
+      ),
+      null => Text('Select an atom or bond', textAlign: TextAlign.center, style: bodyStyle),
+    };
+  }
+}
+
+/// `.info-section` card in the right-hand panel.
+class _InfoSection extends StatelessWidget {
+  const _InfoSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: _viewerPanelColor,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(title, style: geistText(9, AppColors.dimText, weight: 600, letterSpacing: 1.5)),
+          const SizedBox(height: 15),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+/// `.info-row`: label on the left, value on the right.
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value, this.isAccent = false, this.isLastRow = false});
+
+  final String label;
+  final String value;
+  final bool isAccent;
+  final bool isLastRow;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: isLastRow ? null : const Border(bottom: BorderSide(color: Color(0x8C1E293B))),
+      ),
+      child: Row(
+        children: <Widget>[
+          Text(label, style: geistText(11, AppColors.dimText)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: geistText(11, isAccent ? AppColors.accent : AppColors.mutedText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.control-description` row in the CONTROLS card.
+class _ControlDescription extends StatelessWidget {
+  const _ControlDescription({required this.input, required this.action});
+
+  final String input;
+  final String action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: <Widget>[
+          Text(input, style: geistText(10, AppColors.mutedText)),
+          const Spacer(),
+          Text(action, style: geistText(10, AppColors.dimText)),
+        ],
+      ),
+    );
+  }
+}
+
+/// The camera feed filling the canvas (CSS `object-fit: cover`).
+class _CameraBackground extends StatelessWidget {
+  const _CameraBackground({required this.controller});
+
+  final CameraController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    // previewSize is in sensor (landscape) orientation; the Quest panel and
+    // the canvas are landscape too, so width/height map directly.
+    final Size previewSize = controller.value.previewSize ?? const Size(1280, 960);
+    final Widget coveringPreview = ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(
+          width: previewSize.width,
+          height: previewSize.height,
+          child: CameraPreview(controller),
+        ),
+      ),
+    );
+    if (!BackgroundCamera.isMirrored(controller)) return coveringPreview;
+    return Transform.flip(flipX: true, child: coveringPreview);
+  }
+}
+
+/// `.control-btn` in the viewer toolbar (`#cameraToggle.active` when on).
+class _ToolbarButton extends StatelessWidget {
+  const _ToolbarButton({
+    required this.label,
+    required this.onTap,
+    this.isActive = false,
+    this.isEnabled = true,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool isActive;
+  final bool isEnabled;
+
+  @override
+  Widget build(BuildContext context) => HoverBuilder(
+    onTap: isEnabled ? onTap : null,
+    builder: (BuildContext context, bool isHovered) {
+      final bool isHighlighted = isActive || (isHovered && isEnabled);
+      return AnimatedContainer(
+        duration: hoverTransitionDuration,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+        decoration: BoxDecoration(
+          color: isActive ? AppColors.accent.withValues(alpha: 0.08) : const Color(0xFF111827),
+          border: Border.all(color: isHighlighted ? AppColors.accent : AppColors.border),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Text(
+          label,
+          style: geistText(
+            11,
+            isActive
+                ? AppColors.accent
+                : isHighlighted
+                ? AppColors.text
+                : AppColors.mutedText,
+          ),
+        ),
+      );
+    },
+  );
+}
