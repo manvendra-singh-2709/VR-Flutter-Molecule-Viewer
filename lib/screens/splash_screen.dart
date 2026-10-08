@@ -43,7 +43,7 @@ class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
   /// Shortest time the splash stays up, so the sequence can play out.
-  static const Duration minimumDuration = Duration(milliseconds: 3600);
+  static const Duration minimumDuration = Duration(milliseconds: 6600);
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
