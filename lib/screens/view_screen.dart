@@ -1,10 +1,11 @@
-import 'package:camera/camera.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_scene/scene.dart' show Scene, SceneView;
 
 import '../api.dart';
 import '../camera/background_camera.dart';
+import '../room/room_mode.dart';
 import '../scene/orbit_input.dart';
 import '../scene/structure_scene.dart';
 import '../theme.dart';
@@ -14,7 +15,10 @@ import '../models/structure.dart';
 import 'browse_screen.dart' show ViewScreenArguments;
 
 /// State of the viewer's camera background (view.js "Camera" toggle).
-enum _CameraBackgroundState { off, starting, on }
+/// `seeThrough`: the camera could not be used, so the canvas shows
+/// whatever is behind the app window (on Quest, the room or environment
+/// around the panel) instead of the dark page colour.
+enum _CameraBackgroundState { off, starting, on, seeThrough }
 
 // view.css palette.
 const Color _viewerPanelColor = Color(0xFF0F152B);
@@ -43,7 +47,7 @@ class _ViewScreenState extends State<ViewScreen> {
   PickResult? _selection;
   Offset? _tooltipPosition;
   _CameraBackgroundState _cameraState = _CameraBackgroundState.off;
-  CameraController? _cameraController;
+  BackgroundCameraFeed? _cameraFeed;
 
   @override
   void initState() {
@@ -53,7 +57,7 @@ class _ViewScreenState extends State<ViewScreen> {
 
   @override
   void dispose() {
-    _cameraController?.dispose();
+    if (_cameraFeed != null) BackgroundCamera.close();
     super.dispose();
   }
 
@@ -64,42 +68,67 @@ class _ViewScreenState extends State<ViewScreen> {
       case _CameraBackgroundState.starting:
         return;
       case _CameraBackgroundState.on:
-        final CameraController? runningCamera = _cameraController;
         setState(() {
-          _cameraController = null;
+          _cameraFeed = null;
           _cameraState = _CameraBackgroundState.off;
           _cameraDebugMessage = 'Camera OFF';
         });
-        await runningCamera?.dispose();
+        await BackgroundCamera.close();
       case _CameraBackgroundState.off:
+      case _CameraBackgroundState.seeThrough:
         setState(() {
           _cameraState = _CameraBackgroundState.starting;
           _cameraDebugMessage = 'Requesting camera permission...';
         });
         try {
-          final CameraController openedCamera = await BackgroundCamera.open();
+          final BackgroundCameraFeed openedFeed = await BackgroundCamera.open();
           if (!mounted) {
-            await openedCamera.dispose();
+            await BackgroundCamera.close();
             return;
           }
           setState(() {
-            _cameraController = openedCamera;
+            _cameraFeed = openedFeed;
             _cameraState = _CameraBackgroundState.on;
             _cameraDebugMessage = 'Camera ON';
+            debugPrint('[Viewer] Camera ON: texture ${openedFeed.textureId}, ${openedFeed.size}');
           });
-        } on CameraException catch (cameraError) {
-          _showCameraError(cameraError.description ?? cameraError.code);
+        } on PlatformException catch (cameraError) {
+          _showCameraError(cameraError.message ?? cameraError.code);
         } catch (error) {
           _showCameraError('$error');
         }
     }
   }
 
+  /// Sends the structure out of the panel into the room (Quest only).
+  Future<void> _enterRoomMode() async {
+    final StructureScene? structureScene = _structureScene;
+    if (structureScene?.roomModel == null) return;
+    if (!RoomMode.isAvailable) {
+      setState(() => _cameraDebugMessage = 'Room Mode runs on Meta Quest');
+      return;
+    }
+    setState(() => _cameraDebugMessage = 'Opening Room Mode...');
+    debugPrint('[Viewer] Entering Room Mode with ${structureScene!.roomModel!.atoms.length} atoms');
+    try {
+      // Release the camera first; Horizon OS closes this panel next.
+      if (_cameraFeed != null) await BackgroundCamera.close();
+      _cameraFeed = null;
+      await RoomMode.enter(structureScene.roomModel!);
+    } on PlatformException catch (roomError) {
+      if (!mounted) return;
+      debugPrint('[Viewer] Room Mode ERROR: ${roomError.message ?? roomError.code}');
+      setState(() => _cameraDebugMessage = 'Room Mode ERROR: ${roomError.message ?? roomError.code}');
+    }
+  }
+
   void _showCameraError(String reason) {
+    debugPrint('[Viewer] Camera ERROR: $reason');
     if (!mounted) return;
     setState(() {
-      _cameraState = _CameraBackgroundState.off;
-      _cameraDebugMessage = 'Camera ERROR: $reason';
+      _cameraState = _CameraBackgroundState.seeThrough;
+      _cameraDebugMessage =
+          'Camera ERROR: $reason — showing transparent background';
     });
   }
 
@@ -111,7 +140,9 @@ class _ViewScreenState extends State<ViewScreen> {
       final Map<String, AtomVisual> atomVisuals = await Api.atomVisuals();
       final ViewScreenArguments arguments = widget.arguments;
       final Structure structure;
-      if (arguments.source == 'upload' || arguments.source == 'create') {
+      // Upload, Create and a return from Room Mode keep the structure in
+      // the session instead of fetching it by folder/file.
+      if (const <String>{'upload', 'create', 'room'}.contains(arguments.source)) {
         structure = Session.temporaryStructure ?? (throw ApiException('No temporary structure found'));
       } else {
         final String? folderName = arguments.folderName;
@@ -133,7 +164,8 @@ class _ViewScreenState extends State<ViewScreen> {
         _headerSubtitle = '$formatLabel • Structure';
         _viewerStatus = '${structure.atoms.length} atoms';
         _loadingMessage = null;
-        _cameraDebugMessage = 'Camera OFF';
+        _cameraDebugMessage = RoomMode.pendingRoomError ?? 'Camera OFF';
+        RoomMode.pendingRoomError = null;
       });
     } catch (error) {
       if (!mounted) return;
@@ -266,13 +298,19 @@ class _ViewScreenState extends State<ViewScreen> {
                 const Spacer(),
                 _ToolbarButton(
                   label: switch (_cameraState) {
-                    _CameraBackgroundState.off => 'Camera',
+                    _CameraBackgroundState.off ||
+                    _CameraBackgroundState.seeThrough => 'Camera',
                     _CameraBackgroundState.starting => 'Loading...',
                     _CameraBackgroundState.on => 'Camera On',
                   },
                   isActive: _cameraState == _CameraBackgroundState.on,
                   isEnabled: _cameraState != _CameraBackgroundState.starting,
                   onTap: _toggleCameraBackground,
+                ),
+                const SizedBox(width: 8),
+                _RoomModeButton(
+                  isEnabled: _structureScene != null,
+                  onTap: _enterRoomMode,
                 ),
                 const SizedBox(width: 8),
                 _ToolbarButton(
@@ -317,14 +355,16 @@ class _ViewScreenState extends State<ViewScreen> {
       PickedBond(:final int atom1Index, :final int atom2Index) => 'Bond $atom1Index–$atom2Index',
       null => null,
     };
-    final CameraController? cameraController = _cameraController;
+    final BackgroundCameraFeed? cameraFeed = _cameraFeed;
     return Stack(
       children: <Widget>[
         // The 3D scene has no sky, so whatever is behind it shows through:
         // the live camera when it is on, otherwise the dark page colour.
         Positioned.fill(
-          child: cameraController != null
-              ? _CameraBackground(controller: cameraController)
+          child: cameraFeed != null
+              ? _CameraBackground(feed: cameraFeed)
+              : _cameraState == _CameraBackgroundState.seeThrough
+              ? const _SeeThroughBackground()
               : const ColoredBox(color: AppColors.background),
         ),
         if (structureScene != null)
@@ -554,29 +594,49 @@ class _ControlDescription extends StatelessWidget {
   }
 }
 
+/// Clears the canvas area to fully transparent pixels, cutting through the
+/// page and panel backgrounds painted underneath. With the transparent
+/// Android window (MainActivity.getBackgroundMode) this shows whatever is
+/// behind the app; the 3D scene draws on top since it has no sky.
+class _SeeThroughBackground extends StatelessWidget {
+  const _SeeThroughBackground();
+
+  @override
+  Widget build(BuildContext context) =>
+      const CustomPaint(painter: _ClearPixelsPainter(), size: Size.infinite);
+}
+
+class _ClearPixelsPainter extends CustomPainter {
+  const _ClearPixelsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..blendMode = BlendMode.clear);
+  }
+
+  @override
+  bool shouldRepaint(_ClearPixelsPainter oldDelegate) => false;
+}
+
 /// The camera feed filling the canvas (CSS `object-fit: cover`).
 class _CameraBackground extends StatelessWidget {
-  const _CameraBackground({required this.controller});
+  const _CameraBackground({required this.feed});
 
-  final CameraController controller;
+  final BackgroundCameraFeed feed;
 
   @override
   Widget build(BuildContext context) {
-    // previewSize is in sensor (landscape) orientation; the Quest panel and
-    // the canvas are landscape too, so width/height map directly.
-    final Size previewSize = controller.value.previewSize ?? const Size(1280, 960);
-    final Widget coveringPreview = ClipRect(
+    // The passthrough frames are landscape, like the Quest panel and canvas.
+    return ClipRect(
       child: FittedBox(
         fit: BoxFit.cover,
         child: SizedBox(
-          width: previewSize.width,
-          height: previewSize.height,
-          child: CameraPreview(controller),
+          width: feed.size.width,
+          height: feed.size.height,
+          child: Texture(textureId: feed.textureId),
         ),
       ),
     );
-    if (!BackgroundCamera.isMirrored(controller)) return coveringPreview;
-    return Transform.flip(flipX: true, child: coveringPreview);
   }
 }
 
@@ -621,4 +681,95 @@ class _ToolbarButton extends StatelessWidget {
       );
     },
   );
+}
+
+/// The glowing "Room Mode" button: always softly pulsing, brighter and
+/// lifted on hover.
+class _RoomModeButton extends StatefulWidget {
+  const _RoomModeButton({required this.isEnabled, required this.onTap});
+
+  final bool isEnabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_RoomModeButton> createState() => _RoomModeButtonState();
+}
+
+class _RoomModeButtonState extends State<_RoomModeButton> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return HoverBuilder(
+      onTap: widget.isEnabled ? widget.onTap : null,
+      builder: (BuildContext context, bool isHovered) => AnimatedBuilder(
+        animation: _pulse,
+        builder: (BuildContext context, Widget? label) {
+          final double pulseAmount = Curves.easeInOut.transform(_pulse.value);
+          final bool isGlowing = widget.isEnabled;
+          final double glowAlpha = !isGlowing ? 0 : (isHovered ? 0.55 : 0.22 + 0.16 * pulseAmount);
+          final double glowBlur = isHovered ? 30 : 14 + 8 * pulseAmount;
+          return AnimatedContainer(
+            duration: hoverTransitionDuration,
+            transform: Matrix4.translationValues(0, isHovered && isGlowing ? -1 : 0, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[
+                  AppColors.accent.withValues(alpha: isHovered ? 0.30 : 0.16),
+                  AppColors.accent.withValues(alpha: isHovered ? 0.14 : 0.06),
+                ],
+              ),
+              border: Border.all(
+                color: isGlowing ? AppColors.accent : AppColors.border,
+                width: isHovered ? 1.5 : 1,
+              ),
+              borderRadius: BorderRadius.circular(7),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: AppColors.accent.withValues(alpha: glowAlpha),
+                  blurRadius: glowBlur,
+                  spreadRadius: isHovered ? 2 : 0,
+                ),
+              ],
+            ),
+            child: Opacity(opacity: isGlowing ? 1 : 0.5, child: label),
+          );
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '◈',
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.accent,
+                shadows: glowShadows(AppColors.accent, <(double, double)>[(8, 0.8)]),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Room Mode',
+              style: outfitText(
+                11,
+                600,
+                AppColors.text,
+                letterSpacing: 0.3,
+                shadows: glowShadows(AppColors.accent, <(double, double)>[(10, 0.6)]),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

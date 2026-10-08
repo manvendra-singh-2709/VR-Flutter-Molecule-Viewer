@@ -41,8 +41,6 @@ dependencies:
   file_picker: ^13.1.0
   flutter_web_plugins:
     sdk: flutter
-  camera: ^0.12.1
-  camera_android: ^0.10.12
   flutter_lints: ^6.0.0
 
 dev_dependencies:

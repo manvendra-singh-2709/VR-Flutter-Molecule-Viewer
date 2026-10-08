@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only UI in Room Mode: a small glowing "Back" button. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="6dp">
+
+    <Button
+        android:id="@+id/room_back_button"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/room_back_button_background"
+        android:stateListAnimator="@null"
+        android:text="@string/room_back"
+        android:textAllCaps="false"
+        android:textColor="#F8FAFC"
+        android:textSize="26sp"
+        android:textStyle="bold"
+        android:shadowColor="#FF00F0FF"
+        android:shadowRadius="14"
+        android:shadowDx="0"
+        android:shadowDy="0" />
+</FrameLayout>

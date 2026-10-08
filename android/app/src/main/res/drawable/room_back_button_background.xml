@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Navy pill with a cyan border, matching the Flutter app's buttons;
+     brighter while pressed. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="18dp" />
+            <solid android:color="#5900F0FF" />
+            <stroke android:width="3dp" android:color="#FF00F0FF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="18dp" />
+            <solid android:color="#E6060913" />
+            <stroke android:width="3dp" android:color="#FF00F0FF" />
+        </shape>
+    </item>
+</selector>

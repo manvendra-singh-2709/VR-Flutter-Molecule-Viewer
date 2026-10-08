@@ -1,9 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
+import 'api.dart';
+import 'models/structure.dart';
+import 'room/room_mode.dart';
 import 'screens/browse_screen.dart';
 import 'screens/create_screen.dart';
 import 'screens/home_screen.dart';
@@ -15,6 +19,7 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _logUncaughtErrors();
   usePathUrlStrategy();
   // The web layouts are desktop (landscape) pages. On the Quest the panel
   // shape comes from AndroidManifest.xml; this covers phones and tablets.
@@ -22,13 +27,20 @@ Future<void> main() async {
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ]);
-  runApp(const MolecularViewerApp());
+  // Coming back from Room Mode: reopen the viewer on the same structure.
+  final Structure? structureFromRoom = await RoomMode.takeReturnedStructure();
+  if (structureFromRoom != null) Session.temporaryStructure = structureFromRoom;
+  RoomMode.pendingRoomError = await RoomMode.takeRoomError();
+  runApp(MolecularViewerApp(isReturningFromRoom: structureFromRoom != null));
 }
 
 /// Flutter port of molecule_viewer_apis/screens (HTML/CSS/JS), talking to
 /// the same API endpoints. Routes mirror the page URLs.
 class MolecularViewerApp extends StatelessWidget {
-  const MolecularViewerApp({super.key});
+  const MolecularViewerApp({super.key, this.isReturningFromRoom = false});
+
+  /// Start on the viewer (with Home underneath) instead of Home.
+  final bool isReturningFromRoom;
 
   @override
   Widget build(BuildContext context) {
@@ -46,30 +58,42 @@ class MolecularViewerApp extends StatelessWidget {
       builder: (BuildContext context, Widget? navigator) =>
           FitToMinimumLayoutSize(child: navigator ?? const SizedBox.shrink()),
       initialRoute: '/',
-      onGenerateRoute: (RouteSettings settings) {
-        final Widget page = switch (settings.name) {
-          '/' => const HomeScreen(),
-          '/upload' => const UploadScreen(),
-          '/browse' => const BrowseScreen(),
-          '/create' => const CreateScreen(),
-          '/structure' => StructureScreen(source: settings.arguments as String?),
-          '/view' => ViewScreen(
-            arguments: settings.arguments as ViewScreenArguments? ?? const ViewScreenArguments(),
+      onGenerateInitialRoutes: (String initialRouteName) => <Route<void>>[
+        _buildRoute(RouteSettings(name: initialRouteName)),
+        if (isReturningFromRoom)
+          _buildRoute(
+            const RouteSettings(
+              name: '/view',
+              arguments: ViewScreenArguments(source: 'room'),
+            ),
           ),
-          _ => const NotFoundScreen(),
-        };
-        // Page loads in the web app are instant, so no slide transition.
-        return PageRouteBuilder<void>(
-          settings: settings,
-          pageBuilder: (
-            BuildContext context,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-          ) => page,
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
-        );
-      },
+      ],
+      onGenerateRoute: _buildRoute,
+    );
+  }
+
+  static Route<void> _buildRoute(RouteSettings settings) {
+    final Widget page = switch (settings.name) {
+      '/' => const HomeScreen(),
+      '/upload' => const UploadScreen(),
+      '/browse' => const BrowseScreen(),
+      '/create' => const CreateScreen(),
+      '/structure' => StructureScreen(source: settings.arguments as String?),
+      '/view' => ViewScreen(
+        arguments: settings.arguments as ViewScreenArguments? ?? const ViewScreenArguments(),
+      ),
+      _ => const NotFoundScreen(),
+    };
+    // Page loads in the web app are instant, so no slide transition.
+    return PageRouteBuilder<void>(
+      settings: settings,
+      pageBuilder: (
+        BuildContext context,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+      ) => page,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
     );
   }
 }
@@ -116,4 +140,17 @@ class FitToMinimumLayoutSize extends StatelessWidget {
       },
     );
   }
+}
+
+/// Prints every uncaught Flutter/Dart error. On Android, Flutter's output goes
+/// to logcat, which the app copies into Download/log.log (DownloadsLog.kt).
+void _logUncaughtErrors() {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    debugPrint('FLUTTER ERROR: ${details.exceptionAsString()}\n${details.stack}');
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stackTrace) {
+    debugPrint('UNCAUGHT DART ERROR: $error\n$stackTrace');
+    return true;
+  };
 }

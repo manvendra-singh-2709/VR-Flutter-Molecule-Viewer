@@ -8,6 +8,7 @@ import '../api.dart';
 import '../models/atom.dart';
 import '../models/bond.dart';
 import '../models/structure.dart';
+import '../room/room_model.dart';
 import '../theme.dart';
 import 'orbit_input.dart';
 
@@ -52,11 +53,17 @@ class StructureScene {
   /// like view.js).
   int bondCount = 0;
 
+  /// The model as drawn, for Room Mode; set by [build].
+  RoomModel? roomModel;
+
+  static const double _bondRadius = 0.08;
+  static const String _bondHexColor = '#9CA3AF';
+
   final Node _moleculeRoot = Node();
   final Map<Node, PickResult> _pickResultByNode = <Node, PickResult>{};
   final Map<String, PhysicallyBasedMaterial> _materialByColor = <String, PhysicallyBasedMaterial>{};
   final Map<double, Geometry> _sphereByRadius = <double, Geometry>{};
-  late final PhysicallyBasedMaterial _bondMaterial = _createMaterial('#9CA3AF', 0.5);
+  late final PhysicallyBasedMaterial _bondMaterial = _createMaterial(_bondHexColor, 0.5);
   late final PhysicallyBasedMaterial _selectionMaterial = _createMaterial('#00F0FF', 0.3);
   Node? _selectedNode;
   Mesh? _selectedNodeOriginalMesh;
@@ -71,6 +78,8 @@ class StructureScene {
 
   void build(Structure structure, Map<String, AtomVisual> atomVisuals) {
     final Map<int, Atom> atomByIndex = <int, Atom>{};
+    final List<RoomAtom> roomAtoms = <RoomAtom>[];
+    final List<RoomBond> roomBonds = <RoomBond>[];
     vm.Vector3 boundsMin = vm.Vector3.all(double.infinity);
     vm.Vector3 boundsMax = vm.Vector3.all(-double.infinity);
     for (final Atom atom in structure.atoms) {
@@ -89,6 +98,13 @@ class StructureScene {
       _moleculeRoot.add(atomNode);
       _pickResultByNode[atomNode] = PickedAtom(atom);
       atomByIndex[atom.index] = atom;
+      roomAtoms.add(RoomAtom(
+        x: atom.x,
+        y: atom.y,
+        z: atom.z,
+        radius: sphereRadius,
+        hexColor: visual.color,
+      ));
       final vm.Vector3 radiusVector = vm.Vector3.all(sphereRadius);
       vm.Vector3.min(boundsMin, atomPosition - radiusVector, boundsMin);
       vm.Vector3.max(boundsMax, atomPosition + radiusVector, boundsMax);
@@ -107,8 +123,8 @@ class StructureScene {
     bondCount = bonds.length;
 
     final CylinderGeometry bondCylinder = CylinderGeometry(
-      bottomRadius: 0.08,
-      topRadius: 0.08,
+      bottomRadius: _bondRadius,
+      topRadius: _bondRadius,
       height: 1,
       radialSegments: 12,
     );
@@ -128,7 +144,22 @@ class StructureScene {
         ..scale = vm.Vector3(1, bondLength, 1);
       _moleculeRoot.add(bondNode);
       _pickResultByNode[bondNode] = PickedBond(bond.atom1, bond.atom2);
+      roomBonds.add(RoomBond(
+        startX: start.x,
+        startY: start.y,
+        startZ: start.z,
+        endX: end.x,
+        endY: end.y,
+        endZ: end.z,
+      ));
     }
+    roomModel = RoomModel(
+      atoms: roomAtoms,
+      bonds: roomBonds,
+      bondRadius: _bondRadius,
+      bondHexColor: _bondHexColor,
+      structureJson: structure.toJson(),
+    );
 
     scene.add(_moleculeRoot);
     if (structure.atoms.isNotEmpty) {

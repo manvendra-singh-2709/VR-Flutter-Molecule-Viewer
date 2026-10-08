@@ -34,6 +34,11 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // No R8 shrinking/obfuscation: the Meta Spatial SDK's native
+            // runtime finds its Kotlin classes by name, and renaming them
+            // crashes Room Mode on launch (Meta's samples disable it too).
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
@@ -46,4 +51,13 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Meta Spatial SDK: the immersive Room Mode (RoomActivity) that places the
+// structure in the real room with passthrough.
+val metaSpatialSdkVersion = "0.14.0"
+dependencies {
+    implementation("com.meta.spatial:meta-spatial-sdk:$metaSpatialSdkVersion")
+    implementation("com.meta.spatial:meta-spatial-sdk-toolkit:$metaSpatialSdkVersion")
+    implementation("com.meta.spatial:meta-spatial-sdk-vr:$metaSpatialSdkVersion")
 }
