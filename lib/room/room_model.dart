@@ -17,13 +17,7 @@ class RoomAtom {
   final double radius;
   final String hexColor;
 
-  JsonMap toJson() => <String, Object?>{
-        'x': x,
-        'y': y,
-        'z': z,
-        'radius': radius,
-        'color': hexColor,
-      };
+  JsonMap toJson() => <String, Object?>{'x': x, 'y': y, 'z': z, 'radius': radius, 'color': hexColor};
 }
 
 /// One bond rod between two atom centres, in Å.
@@ -45,9 +39,9 @@ class RoomBond {
   final double endZ;
 
   JsonMap toJson() => <String, Object?>{
-        'start': <double>[startX, startY, startZ],
-        'end': <double>[endX, endY, endZ],
-      };
+    'start': <double>[startX, startY, startZ],
+    'end': <double>[endX, endY, endZ],
+  };
 }
 
 /// Everything Room Mode needs to rebuild the molecule exactly as the 2D
@@ -69,10 +63,10 @@ class RoomModel {
   final JsonMap structureJson;
 
   JsonMap toJson() => <String, Object?>{
-        'atoms': <JsonMap>[for (final RoomAtom atom in atoms) atom.toJson()],
-        'bonds': <JsonMap>[for (final RoomBond bond in bonds) bond.toJson()],
-        'bondRadius': bondRadius,
-        'bondColor': bondHexColor,
-        'structure': structureJson,
-      };
+    'atoms': <JsonMap>[for (final RoomAtom atom in atoms) atom.toJson()],
+    'bonds': <JsonMap>[for (final RoomBond bond in bonds) bond.toJson()],
+    'bondRadius': bondRadius,
+    'bondColor': bondHexColor,
+    'structure': structureJson,
+  };
 }

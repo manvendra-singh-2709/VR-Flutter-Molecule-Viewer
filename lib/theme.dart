@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// Colours from molecule_viewer_apis/screens/css/*.css.
 class AppColors {
   /// Page background on every screen except Home.
   static const Color background = Color(0xFF060913);
@@ -90,7 +89,6 @@ TextStyle monoText(double fontSize, Color color, {int weight = 400}) => TextStyl
   color: color,
 );
 
-/// CSS `text-shadow: 0 0 <blur> rgba(color, <alpha>), ...`.
 List<Shadow> glowShadows(Color glowColor, List<(double, double)> blurRadiusAndAlphaPairs) => <Shadow>[
   for (final (double blurRadius, double alpha) in blurRadiusAndAlphaPairs)
     Shadow(

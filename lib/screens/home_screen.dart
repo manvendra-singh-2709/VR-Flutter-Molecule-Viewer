@@ -7,7 +7,6 @@ import '../widgets/common.dart';
 const Color _homeBorder = Color(0xFF202832);
 const Color _homeText = Color(0xFFF2F5F7);
 const Color _homeMutedText = Color(0xFF7F8995);
-const Color _homeDimText = Color(0xFF555F6B);
 
 /// home.html.
 class HomeScreen extends StatelessWidget {
@@ -16,7 +15,6 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double viewportWidth = MediaQuery.sizeOf(context).width;
-    final bool isNarrow = viewportWidth <= 800;
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -100,21 +98,6 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
-            Container(
-              height: 38,
-              padding: EdgeInsets.symmetric(horizontal: isNarrow ? 20 : 42),
-              decoration: const BoxDecoration(
-                color: Color(0xF207090D),
-                border: Border(top: BorderSide(color: _homeBorder)),
-              ),
-              alignment: Alignment.centerLeft,
-              child: isNarrow
-                  ? null
-                  : Text(
-                      'All permissions governed under local cryptographic key.',
-                      style: geistText(9, _homeDimText, letterSpacing: 0.4),
-                    ),
             ),
           ],
         ),

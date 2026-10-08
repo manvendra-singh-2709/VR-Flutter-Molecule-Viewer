@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
                         cameraPreview?.stop()
                         result.success(null)
                     }
+
                     else -> result.notImplemented()
                 }
             }
@@ -55,12 +56,14 @@ class MainActivity : FlutterActivity() {
                             enterRoomMode(roomModelJson)
                         }
                     }
+
                     "takeReturnedStructure" -> result.success(takeReturnedStructureJson())
                     "takeRoomError" -> {
                         val roomError = intent?.getStringExtra(RoomActivity.EXTRA_ROOM_ERROR)
                         intent?.removeExtra(RoomActivity.EXTRA_ROOM_ERROR)
                         result.success(roomError)
                     }
+
                     else -> result.notImplemented()
                 }
             }

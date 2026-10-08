@@ -12,6 +12,7 @@ import 'screens/browse_screen.dart';
 import 'screens/create_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/not_found_screen.dart';
+import 'screens/splash_screen.dart';
 import 'screens/structure_screen.dart';
 import 'screens/upload_screen.dart';
 import 'screens/view_screen.dart';
@@ -21,21 +22,20 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _logUncaughtErrors();
   usePathUrlStrategy();
-  // The web layouts are desktop (landscape) pages. On the Quest the panel
-  // shape comes from AndroidManifest.xml; this covers phones and tablets.
+
   await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ]);
   // Coming back from Room Mode: reopen the viewer on the same structure.
   final Structure? structureFromRoom = await RoomMode.takeReturnedStructure();
-  if (structureFromRoom != null) Session.temporaryStructure = structureFromRoom;
+  if (structureFromRoom != null) {
+    Session.temporaryStructure = structureFromRoom;
+  }
   RoomMode.pendingRoomError = await RoomMode.takeRoomError();
   runApp(MolecularViewerApp(isReturningFromRoom: structureFromRoom != null));
 }
 
-/// Flutter port of molecule_viewer_apis/screens (HTML/CSS/JS), talking to
-/// the same API endpoints. Routes mirror the page URLs.
 class MolecularViewerApp extends StatelessWidget {
   const MolecularViewerApp({super.key, this.isReturningFromRoom = false});
 
@@ -59,7 +59,12 @@ class MolecularViewerApp extends StatelessWidget {
           FitToMinimumLayoutSize(child: navigator ?? const SizedBox.shrink()),
       initialRoute: '/',
       onGenerateInitialRoutes: (String initialRouteName) => <Route<void>>[
-        _buildRoute(RouteSettings(name: initialRouteName)),
+        // A normal launch opens on the loading screen, which continues to
+        // Home; a return from Room Mode goes straight back to the viewer.
+        if (isReturningFromRoom || initialRouteName != '/')
+          _buildRoute(RouteSettings(name: initialRouteName))
+        else
+          _buildRoute(const RouteSettings(name: '/splash')),
         if (isReturningFromRoom)
           _buildRoute(
             const RouteSettings(
@@ -74,6 +79,7 @@ class MolecularViewerApp extends StatelessWidget {
 
   static Route<void> _buildRoute(RouteSettings settings) {
     final Widget page = switch (settings.name) {
+      '/splash' => const SplashScreen(),
       '/' => const HomeScreen(),
       '/upload' => const UploadScreen(),
       '/browse' => const BrowseScreen(),
@@ -118,12 +124,16 @@ class FitToMinimumLayoutSize extends StatelessWidget {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final Size windowSize = constraints.biggest;
-        if (windowSize.isEmpty || !windowSize.isFinite) return child;
+        if (windowSize.isEmpty || !windowSize.isFinite) {
+          return child;
+        }
         final double scaleFactor = math.min(
           1,
           math.min(windowSize.width / minimumLayoutSize.width, windowSize.height / minimumLayoutSize.height),
         );
-        if (scaleFactor >= 1) return child;
+        if (scaleFactor >= 1) {
+          return child;
+        }
         final Size layoutSize = windowSize / scaleFactor;
         final MediaQueryData windowMediaQuery = MediaQuery.of(context);
         return FittedBox(
@@ -142,7 +152,6 @@ class FitToMinimumLayoutSize extends StatelessWidget {
   }
 }
 
-/// Prints every uncaught Flutter/Dart error. On Android, Flutter's output goes
 /// to logcat, which the app copies into Download/log.log (DownloadsLog.kt).
 void _logUncaughtErrors() {
   FlutterError.onError = (FlutterErrorDetails details) {

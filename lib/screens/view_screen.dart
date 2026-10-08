@@ -6,6 +6,7 @@ import 'package:flutter_scene/scene.dart' show Scene, SceneView;
 import '../api.dart';
 import '../camera/background_camera.dart';
 import '../room/room_mode.dart';
+import '../scene/atom_color_schemes.dart';
 import '../scene/orbit_input.dart';
 import '../scene/structure_scene.dart';
 import '../theme.dart';
@@ -127,8 +128,7 @@ class _ViewScreenState extends State<ViewScreen> {
     if (!mounted) return;
     setState(() {
       _cameraState = _CameraBackgroundState.seeThrough;
-      _cameraDebugMessage =
-          'Camera ERROR: $reason — showing transparent background';
+      _cameraDebugMessage = 'Camera ERROR: $reason — showing transparent background';
     });
   }
 
@@ -298,8 +298,7 @@ class _ViewScreenState extends State<ViewScreen> {
                 const Spacer(),
                 _ToolbarButton(
                   label: switch (_cameraState) {
-                    _CameraBackgroundState.off ||
-                    _CameraBackgroundState.seeThrough => 'Camera',
+                    _CameraBackgroundState.off || _CameraBackgroundState.seeThrough => 'Camera',
                     _CameraBackgroundState.starting => 'Loading...',
                     _CameraBackgroundState.on => 'Camera On',
                   },
@@ -308,10 +307,7 @@ class _ViewScreenState extends State<ViewScreen> {
                   onTap: _toggleCameraBackground,
                 ),
                 const SizedBox(width: 8),
-                _RoomModeButton(
-                  isEnabled: _structureScene != null,
-                  onTap: _enterRoomMode,
-                ),
+                _RoomModeButton(isEnabled: _structureScene != null, onTap: _enterRoomMode),
                 const SizedBox(width: 8),
                 _ToolbarButton(
                   label: 'Reset View',
@@ -458,6 +454,8 @@ class _ViewScreenState extends State<ViewScreen> {
             ],
           ),
           const SizedBox(height: 12),
+          _InfoSection(title: 'COLORS', children: <Widget>[_colorControls()]),
+          const SizedBox(height: 12),
           const _InfoSection(
             title: 'CONTROLS',
             children: <Widget>[
@@ -470,6 +468,44 @@ class _ViewScreenState extends State<ViewScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Colour-scheme chips plus a legend of the structure's elements.
+  Widget _colorControls() {
+    final StructureScene? structureScene = _structureScene;
+    if (structureScene == null) {
+      return Text('Load a structure to change colours', style: geistText(10, AppColors.dimText));
+    }
+    final AtomColorScheme activeScheme = structureScene.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final AtomColorScheme scheme in AtomColorScheme.values)
+              _ColorSchemeChip(
+                label: scheme.label,
+                isSelected: scheme == activeScheme,
+                onTap: () => setState(() => structureScene.applyColorScheme(scheme)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (activeScheme == AtomColorScheme.rainbow)
+          _RainbowLegend(atomCount: _structure?.atoms.length ?? 0)
+        else
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final ColorLegendEntry entry in structureScene.colorLegendEntries)
+                _LegendSwatch(entry: entry),
+            ],
+          ),
+      ],
     );
   }
 
@@ -772,4 +808,94 @@ class _RoomModeButtonState extends State<_RoomModeButton> with SingleTickerProvi
       ),
     );
   }
+}
+
+/// A selectable colour-scheme pill in the COLORS card.
+class _ColorSchemeChip extends StatelessWidget {
+  const _ColorSchemeChip({required this.label, required this.isSelected, required this.onTap});
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => HoverBuilder(
+    onTap: onTap,
+    builder: (BuildContext context, bool isHovered) => AnimatedContainer(
+      duration: hoverTransitionDuration,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isSelected ? AppColors.accent.withValues(alpha: 0.12) : const Color(0xFF111827),
+        border: Border.all(color: isSelected || isHovered ? AppColors.accent : AppColors.border),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: isSelected
+            ? <BoxShadow>[BoxShadow(color: AppColors.accent.withValues(alpha: 0.18), blurRadius: 10)]
+            : null,
+      ),
+      child: Text(
+        label,
+        style: geistText(
+          10,
+          isSelected ? AppColors.accent : (isHovered ? AppColors.text : AppColors.mutedText),
+          weight: isSelected ? 600 : 400,
+        ),
+      ),
+    ),
+  );
+}
+
+/// A colour dot with the element or group it stands for.
+class _LegendSwatch extends StatelessWidget {
+  const _LegendSwatch({required this.entry});
+
+  final ColorLegendEntry entry;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      Container(
+        width: 11,
+        height: 11,
+        decoration: BoxDecoration(
+          color: colorFromHex(entry.hexColor),
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0x33FFFFFF)),
+        ),
+      ),
+      const SizedBox(width: 5),
+      Text(entry.label, style: geistText(10, AppColors.mutedText)),
+    ],
+  );
+}
+
+/// Red → violet bar for the Rainbow scheme (atom order in the file).
+class _RainbowLegend extends StatelessWidget {
+  const _RainbowLegend({required this.atomCount});
+
+  final int atomCount;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Container(
+        height: 8,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          gradient: LinearGradient(
+            colors: <Color>[for (int stop = 0; stop <= 6; stop++) colorFromHex(rainbowHexColor(stop, 7))],
+          ),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Row(
+        children: <Widget>[
+          Text('Atom 1', style: geistText(10, AppColors.mutedText)),
+          const Spacer(),
+          Text('Atom $atomCount', style: geistText(10, AppColors.mutedText)),
+        ],
+      ),
+    ],
+  );
 }

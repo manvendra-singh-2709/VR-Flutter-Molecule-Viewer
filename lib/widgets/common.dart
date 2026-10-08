@@ -161,6 +161,8 @@ class Footer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The footer only carries the right-hand label now.
+    if (rightText == null) return const SizedBox.shrink();
     final TextStyle footerStyle = geistText(fontSize, textColor);
     return Container(
       height: height,
@@ -171,9 +173,8 @@ class Footer extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Text('All permissions governed under local cryptographic key.', style: footerStyle),
           const Spacer(),
-          if (rightText != null) Text(rightText!, style: footerStyle),
+          Text(rightText!, style: footerStyle),
         ],
       ),
     );

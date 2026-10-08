@@ -10,6 +10,7 @@ import '../models/bond.dart';
 import '../models/structure.dart';
 import '../room/room_model.dart';
 import '../theme.dart';
+import 'atom_color_schemes.dart';
 import 'orbit_input.dart';
 
 /// What a click in the viewer hit.
@@ -26,6 +27,15 @@ class PickedBond extends PickResult {
 
   final int atom1Index;
   final int atom2Index;
+}
+
+/// An atom's scene node plus what is needed to recolour it.
+class _AtomNodeEntry {
+  _AtomNodeEntry(this.node, this.atom, this.standardHexColor);
+
+  final Node node;
+  final Atom atom;
+  final String standardHexColor;
 }
 
 /// Ball-and-stick scene from view.js: spheres of radius
@@ -55,6 +65,14 @@ class StructureScene {
 
   /// The model as drawn, for Room Mode; set by [build].
   RoomModel? roomModel;
+
+  /// Current atom colouring (see [applyColorScheme]).
+  AtomColorScheme colorScheme = AtomColorScheme.standard;
+
+  /// Legend for [colorScheme] over this structure's species.
+  List<ColorLegendEntry> colorLegendEntries = const <ColorLegendEntry>[];
+
+  final List<_AtomNodeEntry> _atomNodes = <_AtomNodeEntry>[];
 
   static const double _bondRadius = 0.08;
   static const String _bondHexColor = '#9CA3AF';
@@ -97,14 +115,9 @@ class StructureScene {
       final Node atomNode = Node(mesh: Mesh(sphere, material))..position = toSceneSpace(atomPosition);
       _moleculeRoot.add(atomNode);
       _pickResultByNode[atomNode] = PickedAtom(atom);
+      _atomNodes.add(_AtomNodeEntry(atomNode, atom, visual.color));
       atomByIndex[atom.index] = atom;
-      roomAtoms.add(RoomAtom(
-        x: atom.x,
-        y: atom.y,
-        z: atom.z,
-        radius: sphereRadius,
-        hexColor: visual.color,
-      ));
+      roomAtoms.add(RoomAtom(x: atom.x, y: atom.y, z: atom.z, radius: sphereRadius, hexColor: visual.color));
       final vm.Vector3 radiusVector = vm.Vector3.all(sphereRadius);
       vm.Vector3.min(boundsMin, atomPosition - radiusVector, boundsMin);
       vm.Vector3.max(boundsMax, atomPosition + radiusVector, boundsMax);
@@ -144,14 +157,9 @@ class StructureScene {
         ..scale = vm.Vector3(1, bondLength, 1);
       _moleculeRoot.add(bondNode);
       _pickResultByNode[bondNode] = PickedBond(bond.atom1, bond.atom2);
-      roomBonds.add(RoomBond(
-        startX: start.x,
-        startY: start.y,
-        startZ: start.z,
-        endX: end.x,
-        endY: end.y,
-        endZ: end.z,
-      ));
+      roomBonds.add(
+        RoomBond(startX: start.x, startY: start.y, startZ: start.z, endX: end.x, endY: end.y, endZ: end.z),
+      );
     }
     roomModel = RoomModel(
       atoms: roomAtoms,
@@ -162,10 +170,72 @@ class StructureScene {
     );
 
     scene.add(_moleculeRoot);
+    _updateColorLegend();
     if (structure.atoms.isNotEmpty) {
       _structureBounds = vm.Aabb3.minMax(boundsMin, boundsMax);
     }
     resetView();
+  }
+
+  /// Recolours every atom (keeping the cyan selection highlight) and the
+  /// Room Mode model, so the room shows the same colours.
+  void applyColorScheme(AtomColorScheme scheme) {
+    colorScheme = scheme;
+    final List<String> hexColors = <String>[];
+    for (int atomPosition = 0; atomPosition < _atomNodes.length; atomPosition++) {
+      final _AtomNodeEntry entry = _atomNodes[atomPosition];
+      final String hexColor = atomHexColor(
+        scheme,
+        species: entry.atom.species,
+        atomPosition: atomPosition,
+        atomCount: _atomNodes.length,
+        standardHexColor: entry.standardHexColor,
+      );
+      hexColors.add(hexColor);
+      final PhysicallyBasedMaterial material = _materialByColor.putIfAbsent(
+        hexColor,
+        () => _createMaterial(hexColor, 0.3),
+      );
+      final Mesh currentMesh = identical(entry.node, _selectedNode)
+          ? _selectedNodeOriginalMesh!
+          : entry.node.mesh!;
+      final Mesh recolouredMesh = Mesh(currentMesh.primitives.first.geometry, material);
+      if (identical(entry.node, _selectedNode)) {
+        _selectedNodeOriginalMesh = recolouredMesh; // stays cyan until deselected
+      } else {
+        entry.node.mesh = recolouredMesh;
+      }
+    }
+    final RoomModel? currentRoomModel = roomModel;
+    if (currentRoomModel != null) {
+      roomModel = RoomModel(
+        atoms: <RoomAtom>[
+          for (int atomPosition = 0; atomPosition < currentRoomModel.atoms.length; atomPosition++)
+            RoomAtom(
+              x: currentRoomModel.atoms[atomPosition].x,
+              y: currentRoomModel.atoms[atomPosition].y,
+              z: currentRoomModel.atoms[atomPosition].z,
+              radius: currentRoomModel.atoms[atomPosition].radius,
+              hexColor: hexColors[atomPosition],
+            ),
+        ],
+        bonds: currentRoomModel.bonds,
+        bondRadius: currentRoomModel.bondRadius,
+        bondHexColor: currentRoomModel.bondHexColor,
+        structureJson: currentRoomModel.structureJson,
+      );
+    }
+    _updateColorLegend();
+  }
+
+  void _updateColorLegend() {
+    colorLegendEntries = colorLegend(
+      colorScheme,
+      speciesInOrder: <String>[for (final _AtomNodeEntry entry in _atomNodes) entry.atom.species],
+      standardHexColorBySpecies: <String, String>{
+        for (final _AtomNodeEntry entry in _atomNodes) entry.atom.species: entry.standardHexColor,
+      },
+    );
   }
 
   /// view.js fallback bond rule: 0.1 Å < distance ≤ 1.25 × (r1 + r2).
