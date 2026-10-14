@@ -91,6 +91,13 @@ class HomeScreen extends StatelessWidget {
                               description: 'Create a structure of your own from the 3D canvas',
                               onTap: () => Navigator.pushNamed(context, '/create'),
                             ),
+                            const SizedBox(height: 12),
+                            _GlowButton(
+                              icon: '✎',
+                              label: 'Describe a Structure',
+                              description: 'Type or speak a molecule and get its 3D structure',
+                              onTap: () => Navigator.pushNamed(context, '/describe'),
+                            ),
                           ],
                         ),
                       ),

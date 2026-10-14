@@ -142,7 +142,7 @@ class _ViewScreenState extends State<ViewScreen> {
       final Structure structure;
       // Upload, Create and a return from Room Mode keep the structure in
       // the session instead of fetching it by folder/file.
-      if (const <String>{'upload', 'create', 'room'}.contains(arguments.source)) {
+      if (const <String>{'upload', 'create', 'room', 'describe'}.contains(arguments.source)) {
         structure = Session.temporaryStructure ?? (throw ApiException('No temporary structure found'));
       } else {
         final String? folderName = arguments.folderName;

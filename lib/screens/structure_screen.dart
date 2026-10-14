@@ -17,6 +17,9 @@ class StructureScreen extends StatelessWidget {
     // structure.js returns to the page the structure came from.
     if (source == 'create') {
       Navigator.pushReplacementNamed(context, '/create');
+    } else if (source == 'describe') {
+      // The Describe screen is still underneath, with the user's text in it.
+      Navigator.maybePop(context);
     } else if (source == 'upload') {
       Navigator.pushReplacementNamed(context, '/upload');
     }

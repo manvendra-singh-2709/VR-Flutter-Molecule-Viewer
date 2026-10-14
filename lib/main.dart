@@ -10,6 +10,7 @@ import 'models/structure.dart';
 import 'room/room_mode.dart';
 import 'screens/browse_screen.dart';
 import 'screens/create_screen.dart';
+import 'screens/describe_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/not_found_screen.dart';
 import 'screens/splash_screen.dart';
@@ -84,6 +85,7 @@ class MolecularViewerApp extends StatelessWidget {
       '/upload' => const UploadScreen(),
       '/browse' => const BrowseScreen(),
       '/create' => const CreateScreen(),
+      '/describe' => const DescribeScreen(),
       '/structure' => StructureScreen(source: settings.arguments as String?),
       '/view' => ViewScreen(
         arguments: settings.arguments as ViewScreenArguments? ?? const ViewScreenArguments(),

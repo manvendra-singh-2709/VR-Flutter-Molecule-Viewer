@@ -25,11 +25,12 @@ void main() {
     expect(opacityOf(khanLab), 0);
 
     // Late in the sequence every credit and the Khan Lab line are visible.
-    await tester.pump(const Duration(milliseconds: 3300));
+    // Timings are fractions of the splash length, so follow minimumDuration.
+    await tester.pump(SplashScreen.minimumDuration * 0.92);
     expect(opacityOf(find.text('Flutter Scene')), greaterThan(0.99));
     expect(opacityOf(khanLab), greaterThan(0.99));
 
     // Let the minimum duration finish so no timers are left pending.
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(SplashScreen.minimumDuration * 0.1);
   });
 }
