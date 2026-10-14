@@ -18,7 +18,7 @@
     <application
         android:label="Molecular Viewer"
         android:name=".MolecularViewerApplication"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher" 
         android:usesCleartextTraffic="true">
         <meta-data
             android:name="com.oculus.supportedDevices"
